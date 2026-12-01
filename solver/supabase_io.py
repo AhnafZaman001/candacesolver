@@ -58,9 +58,8 @@ def _hhmm(t: str | None) -> str | None:
     return t[:5] if t else None
 
 
-def run_day(campus_id: str, day_iso: str, db: Rest | None = None, options: Options | None = None,
-            overwrite_published: bool = False) -> dict:
-    db = db or Rest()
+def load_day(campus_id: str, day_iso: str, db: Rest, extra_absent: list[str] | None = None) -> dict:
+    """Reads one campus-day into a solver problem. `extra_absent` (teacher ids) is for trying "what if" without saving."""
     d = _date.fromisoformat(day_iso)
     day = DAYS[d.weekday()] if d.weekday() < 6 else None
     if day is None:
@@ -156,8 +155,22 @@ def run_day(campus_id: str, day_iso: str, db: Rest | None = None, options: Optio
         if rule.applies_on(day_iso):
             rules.append(rule)
 
+    for tid in extra_absent or []:
+        k = key(tid)
+        if k:
+            events.append(Event(k, "absent"))
+
     problem = finish(prob, day_iso, day, events, rules, labs, None, categories)
-    result = solve(problem, options or Options(time_limit_s=40.0))
+    return {"problem": problem, "tags": tags, "sec_id": sec_id, "key": key, "rules": len(rules)}
+
+
+def run_day(campus_id: str, day_iso: str, db: Rest | None = None, options: Options | None = None,
+            overwrite_published: bool = False) -> dict:
+    db = db or Rest()
+    eq = lambda v: f"eq.{v}"
+    loaded = load_day(campus_id, day_iso, db)
+    tags, sec_id, rules_applied = loaded["tags"], loaded["sec_id"], loaded["rules"]
+    result = solve(loaded["problem"], options or Options(time_limit_s=40.0))
 
     # ---- turn the cells into per-version `changes`
     per_version: dict[str, list] = {t["version"]["id"]: [] for t in tags.values()}
@@ -187,4 +200,4 @@ def run_day(campus_id: str, day_iso: str, db: Rest | None = None, options: Optio
         saved = db.upsert("adjustments", rows, "campus_id,day,version_id")
     return {"ok": result["status"] in ("OPTIMAL", "FEASIBLE"), "status": result["status"],
             "summary": result.get("summary"), "fix_cells": result.get("summary", {}).get("! FIX", 0),
-            "adjustments": [a["id"] for a in saved], "rules_applied": len(rules)}
+            "adjustments": [a["id"] for a in saved], "rules_applied": rules_applied}

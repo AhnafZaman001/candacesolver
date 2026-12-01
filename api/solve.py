@@ -5,6 +5,7 @@ POST /api/solve  -> solve one campus-day. Requires header `x-solver-secret`.
                     Body: {"campus_id": "...", "date": "YYYY-MM-DD"}
                     Reads the day from Supabase, solves, saves one draft `adjustments` row per
                     timetable version. Optional "overwrite": true replaces a published day.
+                    With "action": "ask" it answers a question using the same rules and saves nothing (solver/ask.py).
 
 Secrets (Vercel env vars, never in code): SOLVER_SECRET, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
 """
@@ -39,6 +40,7 @@ class handler(BaseHTTPRequestHandler):  # Vercel looks for a class named `handle
         _json(self, 200 if ok else 500, {
             "ok": ok,
             "service": "candace-solver",
+            "ask": True,
             "ortools": version,
             "configured": {
                 "SOLVER_SECRET": bool(os.environ.get("SOLVER_SECRET")),
@@ -61,6 +63,12 @@ class handler(BaseHTTPRequestHandler):  # Vercel looks for a class named `handle
             return _json(self, 400, {"ok": False, "error": "campus_id and date are required"})
         try:
             from solver.supabase_io import Conflict, run_day
+            if body.get("action") == "ask":
+                from solver.ask import ask
+                try:
+                    return _json(self, 200, ask(body["campus_id"], body["date"], body.get("query") or {}, body.get("taught") or []))
+                except ValueError as e:
+                    return _json(self, 422, {"ok": False, "error": str(e)})
             out = run_day(body["campus_id"], body["date"], overwrite_published=bool(body.get("overwrite")))
             return _json(self, 200, out)
         except Conflict as e:

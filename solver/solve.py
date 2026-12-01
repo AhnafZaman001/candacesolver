@@ -44,14 +44,10 @@ def _applies(r: Rule, teacher: str) -> bool:
     return not r.teachers or teacher in r.teachers
 
 
-def solve(p: Problem, opt: Options | None = None) -> dict:
-    opt = opt or Options()
-    m = cp_model.CpModel()
+def unavailability(p: Problem) -> dict[str, set[str]]:
+    """teacher -> period ids they cannot take today (the day's entries, then availability rules)."""
     P = p.periods
-    cost_terms: list = []
-
-    # ------------------------------------------------------------ availability
-    unavailable: dict[str, set[str]] = defaultdict(set)  # teacher -> period ids
+    unavailable: dict[str, set[str]] = defaultdict(set)
     class_periods = [pid for pid, per in P.items() if per.kind in ("class", "test")]
     for e in p.events:
         for pid in class_periods:
@@ -77,6 +73,34 @@ def solve(p: Problem, opt: Options | None = None) -> dict:
                     continue
                 if (nums and n not in nums) or (frm is not None and n < frm):
                     unavailable[t].add(pid)
+    return unavailable
+
+
+def lecture_blocks(p: Problem) -> list[list[tuple[int, int]]]:
+    """Lecture time slots in day order, split wherever there is a break."""
+    P = p.periods
+    class_periods = [pid for pid, per in P.items() if per.kind in ("class", "test")]
+    slot_keys = sorted({(P[q].start, P[q].end) for q in class_periods if P[q].kind == "class" and P[q].start is not None})
+    blocks, cur = [], []
+    for k in slot_keys:  # a gap between slots (the break) starts a new block
+        if cur and k[0] > cur[-1][1] + 5:
+            blocks.append(cur)
+            cur = []
+        cur.append(k)
+    if cur:
+        blocks.append(cur)
+    return blocks
+
+
+def solve(p: Problem, opt: Options | None = None) -> dict:
+    opt = opt or Options()
+    m = cp_model.CpModel()
+    P = p.periods
+    cost_terms: list = []
+
+    # ------------------------------------------------------------ availability
+    unavailable = unavailability(p)
+    class_periods = [pid for pid, per in P.items() if per.kind in ("class", "test")]
 
     def avail(t: str, pid: str) -> bool:
         return pid not in unavailable[t]
@@ -338,15 +362,7 @@ def solve(p: Problem, opt: Options | None = None) -> dict:
             cost_terms.append(int(pen.get(cat, pen.get("arts", 60))) * over)
 
     # ------------------------------------------------ consecutive lectures
-    slot_keys = sorted({(P[q].start, P[q].end) for q in class_periods if P[q].kind == "class" and P[q].start is not None})
-    blocks, cur = [], []
-    for k in slot_keys:  # a gap between slots (the break) starts a new block
-        if cur and k[0] > cur[-1][1] + 5:
-            blocks.append(cur)
-            cur = []
-        cur.append(k)
-    if cur:
-        blocks.append(cur)
+    blocks = lecture_blocks(p)
     by_key = defaultdict(list)
     for q in class_periods:
         if P[q].kind == "class":
